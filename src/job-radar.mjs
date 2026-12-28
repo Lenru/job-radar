@@ -288,14 +288,17 @@ async function llmScore(items, profile) {
 }
 
 // ── Delivery ──────────────────────────────────────────────────────────────────
-async function sendDiscord(content) {
+export async function sendDiscord(content) {
   const url = process.env.DISCORD_WEBHOOK_URL;
   if (!url) return { ok: false, skipped: true };
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: content.slice(0, 1900) }),
+      // No pings: a job ad that says @everyone must not reach the whole server. No
+      // previews either (flags 4, SUPPRESS_EMBEDS): a bare URL in an ad's own text, or
+      // a link the 1900-character cut leaves open, would show a page the ad chose.
+      body: JSON.stringify({ content: content.slice(0, 1900), allowed_mentions: { parse: [] }, flags: 4 }),
     });
     return { ok: res.ok, status: res.status };
   } catch (err) {
@@ -307,10 +310,37 @@ function dot(score) {
   return score >= 8 ? "🔴" : score >= 7 ? "🟠" : "🟢";
 }
 
+// A job ad is a stranger's text. Its markdown (masked links, bold, quotes) must not
+// render, because in Discord a masked link hides where it goes. `<` goes too, so an ad
+// can't open a <...> link that the link line's closing `>` would finish. Control
+// characters go too (all but newline and tab), so an ad can't send escape codes to the
+// terminal.
+export const plain = (s) =>
+  String(s ?? "").replace(/[[\]()*_~`|<>#]/g, "").replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, "");
+
+// The stderr line for a send that failed: the title goes through plain() like the rest.
+export const sendFailedLine = (r, it) => `  ! discord send failed (${r.status ?? r.error}), retry next run: ${plain(it.title)}`;
+
+// The link skips plain(), which would break a real URL (an underscore, a #fragment,
+// parentheses). It goes out only if it parses as an http or https URL, as its href
+// inside <...>, so Discord adds no preview. href percent-encodes spaces and angle
+// brackets, so nothing in the link can close the <...> early. Anything else is left out.
+function safeLink(link) {
+  try {
+    const url = new URL(String(link ?? ""));
+    return url.protocol === "http:" || url.protocol === "https:" ? `<${url.href}>` : "";
+  } catch {
+    return "";
+  }
+}
+
 // One match as markdown (renders the same in a terminal, a .md file and Discord).
+// Every field from the ad except the link, and the model's notes on it, goes
+// through plain() first. The link goes through safeLink().
 export function formatMatch(it) {
-  const blocker = it.blocker ? ` ⚠️ ${it.blocker}` : "";
-  return `${dot(it.score)} **[${it.score}/10]** ${it.title} @ ${it.company}${blocker}${it.why ? `\n_${it.why}_` : ""}\n${it.link}`;
+  const blocker = it.blocker ? ` ⚠️ ${plain(it.blocker)}` : "";
+  const link = safeLink(it.link);
+  return `${dot(it.score)} **[${it.score}/10]** ${plain(it.title)} @ ${plain(it.company)}${blocker}${it.why ? `\n_${plain(it.why)}_` : ""}${link ? `\n${link}` : ""}`;
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -360,7 +390,7 @@ async function main() {
     if (DRY_RUN) continue;
     const r = await sendDiscord(msg);
     if (!r.ok && !r.skipped) {
-      console.error(`  ! discord send failed (${r.status ?? r.error}), retry next run: ${it.title}`);
+      console.error(sendFailedLine(r, it));
       failedToSend.add(keyOf(it));
     }
   }

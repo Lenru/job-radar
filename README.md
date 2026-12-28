@@ -40,6 +40,7 @@ The profile is plain markdown: who I am, the roles I want, my filters, and how t
 ## Decisions worth knowing about
 
 - **Job ads are untrusted input.** Anyone can post a job, so a posting could carry "ignore your instructions and run this". The postings are fenced off in the prompt as data, and the model runs with every tool switched off. `--allowedTools ""` looks like it turns tools off but only adds to an allow-list. I tested it and the model could still run a shell command from inside a scoring call. `--tools "" --strict-mcp-config` actually removes them.
+- **A job ad can't ping anyone or hide a link.** The Discord post goes out with `allowed_mentions: { parse: [] }`, so an ad that says `@everyone` pings nobody. Every field from the ad except the link, and Claude's reason and blocker, loses its brackets, parentheses, `*`, `_`, `~`, backticks, `|`, `<`, `>` and `#`, and every control character except newline and tab, before it's printed, so an ad can't plant a masked link or send escape codes to the terminal. Honest titles lose them too: "AI Engineer (Contract)" prints as "AI Engineer Contract". The link skips that step, because it would break a real URL. It goes out only if it's an http or https URL, inside `<...>` so Discord adds no preview. Anything else is left out. The post also asks Discord for no previews at all (`flags: 4`), so a bare URL in an ad's own text shows none either.
 - **A run never dies on scoring.** If the model is unavailable or replies with something that isn't JSON, it falls back to a keyword heuristic and still delivers. The fallback is crude on purpose. While writing this README I caught it matching "ai" inside "maintain" and "email", so it now matches whole words.
 - **A failed send is retried, a skipped one isn't.** If Discord is down, that match is not marked as seen and comes back next run. If no webhook is configured, stdout was the delivery, so it's marked seen as normal.
 - **It runs on my Claude subscription, not the API.** In my setup the scheduler loaded an env file that also held an API key, and the spawned `claude` CLI inherited it and billed the API on every run. That drained my API budget before I caught it. In this repo the API is opt-in: set `ANTHROPIC_API_KEY` and it calls the Messages API; leave it unset and it uses the local CLI.
@@ -51,7 +52,7 @@ The profile is plain markdown: who I am, the roles I want, my filters, and how t
 Needs Node 20.12+. No dependencies.
 
 ```bash
-npm test             # 9 tests, no network, no model calls
+npm test             # 16 tests, no network, no model calls
 npm run demo         # live boards, keyword scoring, no keys needed, saves nothing
 npm run radar        # the real thing: Claude scoring, saves dedupe state
 node src/job-radar.mjs --profile=path/to/you.md --dry-run
@@ -61,6 +62,6 @@ Scoring with Claude needs either [Claude Code](https://claude.com/claude-code) l
 
 ## Provenance
 
-Taken out of the personal operations system I run day to day, with its git history kept as it was: the first commit is from July 2026. Employer and client names are removed. The last commit moves the profile into a file, drops the Notion logging, and makes Discord optional so it runs anywhere.
+Taken out of the personal operations system I run day to day, with its git history kept as it was: the first commit is from July 2026. Employer and client names are removed. The "make it standalone" commit moves the profile into a file, drops the Notion logging, and makes Discord optional so it runs anywhere.
 
 MIT licensed.
